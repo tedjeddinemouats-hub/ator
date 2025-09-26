@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Canvas Shooter Game</title>
+  <style>
+    body { margin:0; background:#111; display:flex; justify-content:center; align-items:center; height:100vh; overflow:hidden; }
+    canvas { background:linear-gradient(#000011,#000); border:2px solid #444; border-radius:8px; box-shadow:0 0 20px rgba(0,0,0,0.6); }
+    #hud { position:absolute; top:10px; left:50%; transform:translateX(-50%); color:#fff; font-family:sans-serif; font-size:18px; display:flex; gap:20px; text-shadow:0 0 6px #0ff; }
+    #muteBtn { position:absolute; bottom:10px; right:10px; background:#222; color:#fff; border:none; padding:6px 12px; border-radius:6px; cursor:pointer; }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div>Score: <span id="score">0</span></div>
+    <div>Lives: <span id="lives">3</span></div>
+    <div>Level: <span id="level">1</span></div>
+  </div>
+  <button id="muteBtn">🔇 Mute</button>
+  <canvas id="game" width="480" height="640"></canvas>
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const livesEl = document.getElementById('lives');
+    const levelEl = document.getElementById('level');
+    const muteBtn = document.getElementById('muteBtn');
+
+    let W = canvas.width, H = canvas.height;
+    let keys = {};
+    let bullets = [];
+    let enemies = [];
+    let powerups = [];
+    let stars = [];
+    let score = 0;
+    let lives = 3;
+    let level = 1;
+    let gameOver = false;
+    let shootCooldown = 0;
+
+    let muted = true; // يبدأ على الوضع الصامت
+
+    // أصوات بسيطة
+    const shootSound = new Audio('https://actions.google.com/sounds/v1/alarms/beep_short.ogg');
+    const explosionSound = new Audio('https://actions.google.com/sounds/v1/impacts/explosion.ogg');
+    shootSound.volume = 0.3;
+    explosionSound.volume = 0.3;
+
+    const player = { x: W/2-20, y: H-60, w:40, h:40, speed:5, rapid:false };
+
+    function drawPlayer(){
+      ctx.save();
+      ctx.translate(player.x+player.w/2, player.y+player.h/2);
+      ctx.fillStyle = '#0f0';
+      ctx.beginPath();
+      ctx.moveTo(0,-player.h/2);
+      ctx.lineTo(player.w/2,player.h/2);
+      ctx.lineTo(-player.w/2,player.h/2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawBullets(){
+      ctx.fillStyle = '#ff0';
+      bullets.forEach(b=>{
+        ctx.beginPath();
+        ctx.arc(b.x+b.w/2, b.y, 4, 0, Math.PI*2);
+        ctx.fill();
+      });
+    }
+
+    function drawEnemies(){
+      enemies.forEach(e=>{
+        ctx.fillStyle = 'red';
+        ctx.beginPath();
+        ctx.arc(e.x+e.w/2, e.y+e.h/2, e.w/2, 0, Math.PI*2);
+        ctx.fill();
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth=2;
+        ctx.stroke();
+      });
+    }
+
+    function drawPowerups(){
+      powerups.forEach(p=>{
+        ctx.fillStyle = p.type==='life'?'#0f0':'#0ff';
+        ctx.beginPath();
+        ctx.arc(p.x+p.w/2, p.y+p.h/2, p.w/2, 0, Math.PI*2);
+        ctx.fill();
+      });
+    }
+
+    function drawStars(){
+      ctx.fillStyle = '#fff';
+      stars.forEach(s=>{
+        ctx.globalAlpha = s.alpha;
+        ctx.fillRect(s.x, s.y, s.size, s.size);
+      });
+      ctx.globalAlpha=1;
+    }
+
+    function update(){
+      if(keys['ArrowLeft'] && player.x>0) player.x -= player.speed;
+      if(keys['ArrowRight'] && player.x+player.w<W) player.x += player.speed;
+      if(keys[' ']) shoot();
+
+      if(shootCooldown>0) shootCooldown--;
+
+      bullets.forEach((b,i)=>{ b.y -= b.speed; if(b.y<0) bullets.splice(i,1); });
+      enemies.forEach((e,i)=>{
+        e.y += e.speed;
+        if(e.y>H){ enemies.splice(i,1); loseLife(); }
+        if(collide(e, player)){ enemies.splice(i,1); loseLife(); playSound(explosionSound); }
+      });
+
+      powerups.forEach((p,i)=>{
+        p.y += p.speed;
+        if(collide(p,player)){
+          if(p.type==='life'){ lives++; }
+          if(p.type==='rapid'){ player.rapid=true; setTimeout(()=>player.rapid=false,5000); }
+          powerups.splice(i,1);
+        }
+        if(p.y>H) powerups.splice(i,1);
+      });
+
+      bullets.forEach((b,bi)=>{
+        enemies.forEach((e,ei)=>{
+          if(collide(b,e)){
+            bullets.splice(bi,1);
+            enemies.splice(ei,1);
+            score+=10;
+            scoreEl.textContent = score;
+            playSound(explosionSound);
+            if(score % 100 === 0){ level++; levelEl.textContent=level; }
+            if(Math.random()<0.1){
+              powerups.push({x:e.x,y:e.y,w:20,h:20,speed:2,type:Math.random()<0.5?'life':'rapid'});
+            }
+          }
+        });
+      });
+
+      if(Math.random()<0.02+level*0.002){
+        enemies.push({x:Math.random()*(W-40), y:-40, w:40, h:40, speed:2+Math.random()*2+level*0.2});
+      }
+
+      stars.forEach(s=>{ s.y+=s.speed; if(s.y>H){ s.y=0; s.x=Math.random()*W; } });
+    }
+
+    function render(){
+      ctx.clearRect(0,0,W,H);
+      drawStars();
+      drawPlayer();
+      drawBullets();
+      drawEnemies();
+      drawPowerups();
+
+      if(gameOver){
+        ctx.fillStyle = '#fff';
+        ctx.font = '24px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Game Over - Press R to Restart', W/2, H/2);
+      }
+    }
+
+    function loop(){
+      if(!gameOver){ update(); }
+      render();
+      requestAnimationFrame(loop);
+    }
+
+    function shoot(){
+      if(shootCooldown===0){
+        bullets.push({x:player.x+player.w/2-4, y:player.y, w:8, h:16, speed:7});
+        if(player.rapid){
+          bullets.push({x:player.x+5, y:player.y, w:8, h:16, speed:7});
+          bullets.push({x:player.x+player.w-13, y:player.y, w:8, h:16, speed:7});
+        }
+        shootCooldown = player.rapid?5:15;
+        playSound(shootSound);
+      }
+    }
+
+    function collide(a,b){
+      return a.x < b.x+b.w && a.x+a.w > b.x && a.y < b.y+b.h && a.y+a.h > b.y;
+    }
+
+    function loseLife(){
+      lives--; livesEl.textContent=lives;
+      if(lives<=0) endGame();
+    }
+
+    function endGame(){
+      gameOver = true;
+    }
+
+    function reset(){
+      score=0; lives=3; level=1;
+      scoreEl.textContent=score; livesEl.textContent=lives; levelEl.textContent=level;
+      bullets=[]; enemies=[]; powerups=[]; gameOver=false;
+      player.x=W/2-20; player.y=H-60; player.rapid=false;
+    }
+
+    function playSound(sound){
+      if(!muted){
+        sound.currentTime=0;
+        sound.play();
+      }
+    }
+
+    muteBtn.addEventListener('click', ()=>{
+      muted = !muted;
+      muteBtn.textContent = muted? '🔇 Mute' : '🔊 Sound';
+    });
+
+    window.addEventListener('keydown', e=>{ keys[e.key]=true; if(e.key==='r'&&gameOver) reset(); });
+    window.addEventListener('keyup', e=>{ keys[e.key]=false; });
+
+    for(let i=0;i<100;i++){
+      stars.push({x:Math.random()*W,y:Math.random()*H,size:Math.random()*2+1,speed:Math.random()*1+0.5,alpha:Math.random()});
+    }
+
+    loop();
+  </script>
+</body>
+</html>
